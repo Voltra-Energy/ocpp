@@ -79,6 +79,21 @@ class MessageType:
     CallError = 4
 
 
+def _strip_nulls(obj):
+    """Recursively remove null values from dict.
+
+    Some CSMS implementations include explicit null fields which are valid
+    per OCPP spec but cause schema validation errors. We strip them for
+    compatibility.
+    """
+    if isinstance(obj, dict):
+        return {k: _strip_nulls(v) for k, v in obj.items() if v is not None}
+    elif isinstance(obj, list):
+        return [_strip_nulls(item) for item in obj]
+    else:
+        return obj
+
+
 def unpack(msg):
     """
     Unpacks a message into either a Call, CallError or CallResult.
@@ -100,6 +115,11 @@ def unpack(msg):
                 )
             }
         )
+
+    # Strip null fields from payload before validation
+    # OCPP message format: [MessageTypeId, UniqueId, Action/ErrorCode, Payload, ...]
+    if len(msg) >= 4 and isinstance(msg[3], dict):
+        msg[3] = _strip_nulls(msg[3])
 
     for cls in [Call, CallResult, CallError]:
         try:
@@ -377,7 +397,9 @@ class CallResult:
 
     def __init__(self, unique_id, payload, action=None):
         self.unique_id = unique_id
-        self.payload = payload
+        # Strip nulls from payload to handle CSMS implementations that send
+        # explicit null values for optional fields
+        self.payload = _strip_nulls(payload) if isinstance(payload, dict) else payload
 
         # Strictly speaking no action is required in a CallResult. But in order
         # to validate the message it is needed.
